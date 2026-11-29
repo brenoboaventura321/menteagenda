@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MenteAgenda — Agendamento online para clínicas de psicologia</title>
+<meta name="description" content="Agende, remarque e acompanhe consultas de psicologia online ou presenciais, com lembretes automáticos.">
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,500;0,600;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<script>tailwind.config={theme:{extend:{fontFamily:{sans:['Plus Jakarta Sans','sans-serif']}}}}</script>
+<style>
+body{font-family:'Plus Jakarta Sans',sans-serif;background:#f8fafc;color:#0f172a;scroll-behavior:smooth}html{scroll-behavior:smooth}
+.serif{font-family:'Fraunces',serif;font-weight:500}
+:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+/* Spotlight card (padrão Uiverse/Magic UI): brilho suave segue o cursor */
+.spot{position:relative;overflow:hidden;background:#fff;border:1px solid #e2e8f0;border-radius:1.25rem;transition:transform .25s,box-shadow .25s}
+.spot::before{content:"";position:absolute;inset:0;background:radial-gradient(260px circle at var(--x,50%) var(--y,50%),rgba(16,185,129,.16),transparent 70%);opacity:0;transition:opacity .25s;pointer-events:none}
+.spot:hover::before{opacity:1}.spot:hover{box-shadow:0 18px 40px -24px rgba(30,64,175,.45)}
+.lift:hover{transform:translateY(-3px)}
+/* Revelar ao rolar + palavras em sequência (Motion Primitives), sempre discreto */
+.rv{opacity:0;transform:translateY(14px);transition:opacity .6s,transform .6s}.rv.in{opacity:1;transform:none}
+.w{display:inline-block;opacity:0;transform:translateY(.4em);animation:w .6s forwards}@keyframes w{to{opacity:1;transform:none}}
+.fade{animation:f .25s ease-out}@keyframes f{from{opacity:0;transform:translateY(6px)}to{opacity:1}}
+.btn{padding:.6rem 1.1rem;border-radius:.75rem;font-weight:600;font-size:.85rem;transition:.15s;display:inline-block}.btn:active,.chip:active{transform:scale(.97)}
+.bp{background:#1d4ed8;color:#fff}.bp:hover{background:#1e40af}.be{background:#059669;color:#fff}.be:hover{background:#047857}
+.bo{background:#fff;border:1px solid #cbd5e1;color:#334155}.bo:hover{background:#f1f5f9}.br{background:#fff1f2;color:#be123c;border:1px solid #fecdd3}
+.chip{padding:.5rem .9rem;border-radius:.75rem;border:1px solid #cbd5e1;font-weight:600;font-size:.85rem;background:#fff;transition:.15s}
+.chip:hover:not(:disabled){border-color:#2563eb;color:#2563eb}.chip.on{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+.inp{width:100%;border:1px solid #cbd5e1;border-radius:.75rem;padding:.55rem .8rem;font-size:.9rem;background:#fff}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}.rv,.w{opacity:1;transform:none}}
+</style></head>
+<body>
+<div id="root"></div>
+<div id="modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm grid place-items-center p-4"><div id="mbody" class="bg-white rounded-2xl shadow-xl w-full max-w-lg p-5 fade max-h-[90vh] overflow-auto"></div></div>
+<div id="toast" class="fixed top-4 right-4 z-[60] space-y-2"></div>
+<script>
+const $=s=>document.querySelector(s),fmt=d=>d.split('-').reverse().join('/');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const BRAND='MenteAgenda';
+const FT={amanda:'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&w=240&q=80',hero:'https://images.unsplash.com/photo-1573497620053-ea5300f94f21?auto=format&fit=crop&w=1000&q=80'};
+const ROLES={
+ paciente:{n:'Paciente',i:'fa-heart',d:'Encontre seu psicólogo e agende em poucos passos.',b:['Escolha profissional e horário','Remarque ou cancele online','Entre na sala da consulta']},
+ psicologo:{n:'Psicólogo(a)',i:'fa-user-doctor',d:'Organize sua agenda e seus atendimentos.',b:['Publique e bloqueie horários','Veja sua agenda','Registre a evolução no prontuário']},
+ recepcionista:{n:'Recepção',i:'fa-bell-concierge',d:'Acompanhe a clínica no dia a dia.',b:['Encaixes e confirmação de presença','Registro de faltas','Taxa de absenteísmo']}};
+const TABS={paciente:[['agendar','fa-calendar-plus','Agendar'],['minhas','fa-calendar-check','Minhas consultas']],
+ psicologo:[['agenda','fa-calendar-days','Agenda'],['horarios','fa-clock','Meus horários']],
+ recepcionista:[['consultas','fa-list-check','Consultas'],['encaixe','fa-user-plus','Encaixe'],['relatorio','fa-chart-pie','Absenteísmo']]};
+let S={user:null,token:null,tab:null,wiz:{psi:null,p:null,mod:'online',slot:null,s:null,step:0},enc:{pac:'',psi:'',mod:'presencial',slot:null},fil:{data:'',psi:''},psis:[]};
+try{Object.assign(S,JSON.parse(localStorage.getItem('ma')||'{}'))}catch{}
+const save=()=>{try{localStorage.setItem('ma',JSON.stringify({user:S.user,token:S.token}))}catch{}};
+async function api(url,o={}){const r=await fetch('/api'+url,{method:o.method||'GET',headers:{'Content-Type':'application/json',...(S.token?{Authorization:'Bearer '+S.token}:{})},body:o.body?JSON.stringify(o.body):undefined});
+ const j=await r.json().catch(()=>({}));if(!r.ok){if(r.status==401&&S.token){sair();toast('Sessão expirada','bg-amber-600')}throw new Error(j.erro||'Erro inesperado')}return j}
+const toast=(m,c='bg-emerald-600')=>{const e=document.createElement('div');e.className=`${c} text-white px-4 py-2.5 rounded-xl shadow-lg text-sm fade`;e.textContent=m;$('#toast').append(e);setTimeout(()=>e.remove(),3200)};
+const modal=h=>{$('#mbody').innerHTML=h;$('#modal').classList.remove('hidden')},fecharModal=()=>{$('#modal').classList.add('hidden');$('#mbody').innerHTML=''};
+document.addEventListener('keydown',e=>e.key=='Escape'&&fecharModal());
+$('#modal').addEventListener('click',e=>e.target.id=='modal'&&fecharModal());
+document.addEventListener('pointermove',e=>{const c=e.target.closest?.('.spot');if(c){const r=c.getBoundingClientRect();c.style.setProperty('--x',e.clientX-r.left+'px');c.style.setProperty('--y',e.clientY-r.top+'px')}});
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.15});
+const fx=()=>document.querySelectorAll('.rv:not(.in)').forEach(x=>io.observe(x));
+const wr=(t,c='')=>t.split(' ').map((w,i)=>`<span class="w ${c}" style="animation-delay:${i*80}ms">${w}</span>`).join(' ');
+const BD={agendada:'bg-blue-100 text-blue-700',confirmada:'bg-emerald-100 text-emerald-700',falta:'bg-rose-100 text-rose-700',cancelada:'bg-slate-200 text-slate-600'};
+const badge=s=>`<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${BD[s]}">${s}</span>`;
+const ini=n=>esc(n.replace(/^Dra?\.\s+/,'').split(' ').map(x=>x[0]).slice(0,2).join(''));
+const ava=(n,c='w-12 h-12',f)=>{const d=`<div class="${c} shrink-0 rounded-2xl bg-gradient-to-br from-blue-700 to-emerald-500 text-white grid place-items-center font-bold">${ini(n)}</div>`;return f?`<img src="${esc(f)}" alt="${esc(n)}" loading="lazy" class="${c} shrink-0 rounded-2xl object-cover" onerror="this.outerHTML=this.dataset.fb" data-fb="${esc(d)}">`:d};
+const logo=()=>`<div class="flex items-center gap-2.5"><div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-800 to-emerald-500 grid place-items-center text-white"><i class="fa-solid fa-brain"></i></div><b class="serif text-xl">${BRAND}</b></div>`;
+const WAVE=f=>`<svg viewBox="0 0 1440 90" preserveAspectRatio="none" class="block w-full h-14 bg-white" aria-hidden="true"><path fill="${f}" d="M0,48L60,42.7C120,37,240,27,360,32C480,37,600,59,720,64C840,69,960,59,1080,48C1200,37,1320,27,1380,21.3L1440,16L1440,90L0,90Z"/></svg>`;
+
+/* ================= HOME ================= */
+const home=()=>`
+<div class="relative overflow-hidden bg-gradient-to-b from-sky-50 via-white to-white">
+ <div class="absolute -top-24 -right-24 w-[28rem] h-[28rem] rounded-full bg-emerald-200/50 blur-3xl"></div><div class="absolute top-40 -left-24 w-96 h-96 rounded-full bg-blue-200/50 blur-3xl"></div>
+ <header class="relative max-w-6xl mx-auto px-4 py-5 flex items-center justify-between">${logo()}
+  <nav class="hidden sm:flex gap-6 text-sm font-semibold text-slate-600"><a href="#como">Como funciona</a><a href="#perfis">Perfis</a></nav><a href="#perfis" class="btn bp">Entrar</a></header>
+ <section class="relative max-w-6xl mx-auto px-4 pt-10 pb-20 grid md:grid-cols-2 gap-12 items-center">
+  <div><span class="text-xs font-semibold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">Agendamento online para clínicas de psicologia</span>
+   <h1 class="serif text-4xl md:text-6xl leading-[1.05] mt-4">${wr('Cuidar da mente começa com um')} ${wr('horário marcado.','text-emerald-600 italic')}</h1>
+   <p class="mt-5 text-slate-600 md:text-lg max-w-md">Agende, remarque e acompanhe consultas online ou presenciais, com lembretes automáticos e total sigilo.</p>
+   <div class="mt-7 flex flex-wrap gap-3"><a class="btn bp !py-3 !px-6" href="#perfis">Escolher meu perfil</a><a class="btn bo !py-3 !px-6" href="#como">Como funciona</a></div></div>
+  <div class="relative"><img src="${FT.hero}" alt="Atendimento psicológico acolhedor" class="rounded-3xl w-full h-72 md:h-[26rem] object-cover shadow-xl" onerror="this.style.display='none'">
+   </div>
+ </section></div>
+<section class="max-w-6xl mx-auto px-4 pt-10 pb-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-center text-sm font-semibold">
+ ${[['fa-shield-heart','Sigilo e ética'],['fa-video','Online ou presencial'],['fa-bell','Lembretes automáticos'],['fa-file-invoice','Nota para reembolso']].map(x=>`<div class="rv py-3 text-slate-700"><i class="fa-solid ${x[0]} text-emerald-600 text-xl block mb-1"></i>${x[1]}</div>`).join('')}</section>
+<section id="como" class="max-w-6xl mx-auto px-4 py-16"><h2 class="serif text-3xl md:text-4xl rv">Agendar é simples</h2>
+ <div class="grid md:grid-cols-3 gap-5 mt-8">${[['fa-user-doctor','1. Escolha o profissional','Veja especialidade, valor e avaliação de cada psicólogo.'],['fa-calendar-days','2. Selecione o horário','Online ou presencial, só aparecem horários realmente livres.'],['fa-bell','3. Receba a confirmação','Aviso por e-mail e SMS, com opção de remarcar ou cancelar.']].map(x=>`<div class="spot lift rv p-6"><div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 grid place-items-center mb-3"><i class="fa-solid ${x[0]}"></i></div><b>${x[1]}</b><p class="text-sm text-slate-600 mt-1">${x[2]}</p></div>`).join('')}</div></section>
+${WAVE('#ecfdf5')}
+<section id="perfis" class="bg-emerald-50 pb-20 pt-6"><div class="max-w-6xl mx-auto px-4"><h2 class="serif text-3xl md:text-4xl rv">Como você vai usar?</h2><p class="text-slate-600 mt-2 rv">Escolha seu perfil — cada um acessa apenas o que precisa.</p>
+ <div class="grid md:grid-cols-3 gap-5 mt-8">${Object.entries(ROLES).map(([k,r])=>`<div class="spot lift rv p-6 flex flex-col"><div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-700 to-emerald-500 text-white grid place-items-center text-lg"><i class="fa-solid ${r.i}"></i></div>
+  <h3 class="font-extrabold text-lg mt-4">${r.n}</h3><p class="text-sm text-slate-600 mt-1">${r.d}</p>
+  <ul class="text-sm text-slate-700 mt-3 space-y-1.5 flex-1">${r.b.map(b=>`<li><i class="fa-solid fa-check text-emerald-600 mr-2 text-xs"></i>${b}</li>`).join('')}</ul>
+  <button onclick="entrar('${k}')" class="btn bp mt-5 w-full">Entrar como ${r.n.toLowerCase()} <i class="fa-solid fa-arrow-right ml-1"></i></button></div>`).join('')}</div></div></section>
+<footer class="bg-slate-900 text-slate-300 text-sm"><div class="max-w-6xl mx-auto px-4 py-8 grid md:grid-cols-2 gap-4"><div>${logo().replace('serif text-xl','serif text-xl text-white')}<p class="mt-3 text-xs text-slate-400">Projeto acadêmico — Projeto Integrador I · PIT</p></div>
+ <p class="md:text-right text-xs">Em momentos de crise, ligue <b class="text-white">188</b> (CVV, 24h) ou <b class="text-white">192</b> (SAMU).<br>Esta plataforma não substitui atendimento de emergência.</p></div></footer>`;
+
+async function entrar(papel,modo='login',msg=''){const r=ROLES[papel],cad=modo=='cadastro',ids=['le','ln','lc','lcrp','les','lv'],keep=ids.map(i=>[i,$('#'+i)?.value]);let demo=[];
+ try{demo=await api('/demo/'+papel)}catch(e){msg=msg||'Não consegui falar com o servidor ('+e.message+'). Confirme que ele está rodando (npm start) e que o DATABASE_URL está correto.'}
+ const campo=(id,ph,t='text')=>`<input id="${id}" type="${t}" class="inp" placeholder="${ph}">`,go_=`login('${papel}',${cad})`;
+ modal(`<div class="flex items-center justify-between mb-3"><h3 class="font-extrabold text-lg">${cad?'Criar conta — '+r.n.toLowerCase():'Entrar como '+r.n.toLowerCase()}</h3><button onclick="fecharModal()" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button></div>
+ ${msg?`<p class="text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2 mb-3">${esc(msg)}</p>`:''}
+ <div class="grid gap-2">${cad?campo('ln','Seu nome'):''}${campo('le','E-mail','email')}<input id="ls" type="password" class="inp" placeholder="Senha${cad?' (mín. 6 caracteres)':''}" autocomplete="${cad?'new-password':'current-password'}" onkeydown="if(event.key=='Enter')${go_}">
+ ${cad&&papel!='paciente'?campo('lc','Código da clínica (fornecido pela coordenação)','password'):''}${cad&&papel=='psicologo'?campo('lcrp','CRP (ex.: CRP 11/12345)')+campo('les','Especialidade')+campo('lv','Valor da sessão (R$)','number'):''}
+ <button onclick="${go_}" class="btn bp">${cad?'Criar conta e entrar':'Entrar'}</button></div>
+ <button onclick="entrar('${papel}','${cad?'login':'cadastro'}')" class="text-sm text-blue-700 font-semibold mt-3">${cad?'Já tenho conta':'Ainda não tenho cadastro'}</button>
+ ${demo.length&&!cad?`<div class="mt-4 text-xs bg-amber-50 text-amber-800 rounded-lg p-3"><b>Contas de teste</b> (senha <code>demo1234</code>) — clique para preencher:${demo.map(d=>`<button class="block underline" onclick="$('#le').value='${esc(d.email)}';$('#ls').value='demo1234'">${esc(d.email)}</button>`).join('')}</div>`:''}`);
+ keep.forEach(([i,v])=>{const e=$('#'+i);if(e&&v)e.value=v})}
+async function login(papel,cad){const b={papel,email:$('#le').value,senha:$('#ls').value};if(cad)Object.assign(b,{nome:$('#ln').value,codigo:$('#lc')?.value,crp:$('#lcrp')?.value,especialidade:$('#les')?.value,valor:$('#lv')?.value});S.token=null;
+ try{const r=await api(cad?'/cadastro':'/entrar',{method:'POST',body:b});S.token=r.token;S.user=r.user;S.tab=null;save();fecharModal();render();scrollTo(0,0)}
+ catch(e){await entrar(papel,cad?'cadastro':'login',e.message)}}
+function sair(){S.user=S.token=null;save();render()}
+
+/* ================= SHELL ================= */
+async function render(){
+ if(!S.user){$('#root').innerHTML=home();fx();return}
+ const T=TABS[S.user.papel];if(!T.some(t=>t[0]==S.tab))S.tab=T[0][0];
+ $('#root').innerHTML=`<header class="sticky top-0 z-30 bg-white/80 backdrop-blur border-b"><div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">${logo()}
+  <div class="flex items-center gap-3"><div class="text-right hidden sm:block"><b class="text-sm">${esc(S.user.nome)}</b><p class="text-[11px] text-emerald-700 font-semibold">${ROLES[S.user.papel].n}</p></div>${ava(S.user.nome,'w-9 h-9 !rounded-full text-xs')}<button onclick="sair()" class="btn bo !py-1.5" aria-label="Sair"><i class="fa-solid fa-right-from-bracket"></i></button></div></div>
+  <nav class="max-w-6xl mx-auto px-4 pb-2 flex gap-1.5 overflow-x-auto">${T.map(([k,i,n])=>`<button onclick="go('${k}')" class="btn whitespace-nowrap ${S.tab==k?'bp':'bo !border-transparent'}"><i class="fa-solid ${i} mr-1.5"></i>${n}</button>`).join('')}</nav></header>
+  <main id="main" class="max-w-6xl mx-auto px-4 py-6"><p class="text-sm text-slate-500">Carregando…</p></main>`;
+ try{$('#main').innerHTML='<div class="fade">'+await VIEWS[S.tab]()+'</div>'}catch(e){$('#main').innerHTML=`<p class="text-rose-600 text-sm">${esc(e.message)}</p>`}
+}
+const go=t=>{S.tab=t;render()};
+async function acao(id,a,extra={}){try{await api('/consultas/'+id,{method:'PATCH',body:{acao:a,...extra}});toast('Atualizado');fecharModal();render()}catch(e){toast(e.message,'bg-rose-600')}}
+const days=(hs,fn,sel)=>[...new Set(hs.map(h=>h.data))].map(d=>`<p class="text-xs font-bold text-slate-500 mt-3 mb-1.5">${fmt(d)}</p><div class="flex flex-wrap gap-2">${hs.filter(h=>h.data==d).map(h=>`<button class="chip ${sel==h.id?'on':''}" onclick="${fn}(${h.id},'${h.data}','${h.hora}')">${h.hora}</button>`).join('')}</div>`).join('')||'<p class="text-sm text-slate-500 mt-3">Sem horários livres no momento.</p>';
+const cardC=(a,quem,btns)=>`<div class="spot p-4 mb-3 flex items-center gap-3 flex-wrap">${ava(quem,'w-12 h-12',S.user.papel=='paciente'?a.psi_foto:null)}<div class="flex-1 min-w-[10rem]"><b class="text-sm">${esc(quem)}</b><p class="text-xs text-slate-500">${fmt(a.data)} às ${a.hora} · ${a.modalidade=='online'?'💻 Online':'🏢 Presencial'}${S.user.papel=='recepcionista'?' · '+esc(a.psicologo):''}</p></div>${badge(a.status)}<div class="flex gap-2 flex-wrap">${btns}</div></div>`;
+
+/* ================= PACIENTE ================= */
+const steps=n=>`<div class="flex items-center gap-2 mb-5">${['Profissional','Horário','Confirmar'].map((t,i)=>`${i?`<div class="h-0.5 flex-1 ${n>=i?'bg-emerald-500':'bg-slate-200'}"></div>`:''}<span class="w-7 h-7 rounded-full grid place-items-center text-xs font-bold ${n>=i?'bg-emerald-500 text-white':'bg-slate-200 text-slate-500'}">${i+1}</span><span class="text-xs font-semibold hidden sm:inline">${t}</span>`).join('')}</div>`;
+const psiHead=p=>`<div class="flex gap-3 items-center">${ava(p.nome,'w-12 h-12',p.foto)}<div><b>${esc(p.nome)}</b><p class="text-xs text-slate-500">${esc(p.especialidade)} · R$ ${+p.valor}</p></div></div>`;
+async function vAgendar(){const w=S.wiz;
+ if(w.step==0){S.psis=await api('/psicologos');return `<h2 class="serif text-2xl mb-4">Agende sua consulta</h2>${steps(0)}`+S.psis.map(p=>`<div class="spot p-4 mb-3 flex gap-4 items-center">${ava(p.nome,'w-14 h-14',p.foto)}<div class="flex-1 min-w-0"><b>${esc(p.nome)}</b><p class="text-xs text-slate-500">${esc(p.especialidade)}</p><p class="text-xs mt-1">${p.nota?`<i class="fa-solid fa-star text-amber-400"></i> <b>${p.nota}</b> · `:'<b class="text-emerald-700">Novo</b> · '}${esc(p.crp)}</p></div><div class="text-right"><p class="font-bold text-blue-800">R$ ${+p.valor}</p><button onclick="pick(${p.id})" class="btn bp mt-1">Ver horários</button></div></div>`).join('')}
+ if(w.step==1){const hs=await api('/horarios?psicologo='+w.psi);return `<h2 class="serif text-2xl mb-4">Escolha o horário</h2>${steps(1)}<div class="spot p-5">${psiHead(w.p)}<p class="text-sm font-semibold mt-4 mb-2">Modalidade</p><div class="flex gap-2">${[['online','💻 Online'],['presencial','🏢 Presencial']].map(m=>`<button onclick="S.wiz.mod='${m[0]}';render()" class="chip ${w.mod==m[0]?'on':''}">${m[1]}</button>`).join('')}</div>${days(hs,'choose',w.slot)}<button onclick="S.wiz.step=0;render()" class="btn bo mt-5">Voltar</button></div>`}
+ return `<h2 class="serif text-2xl mb-4">Confirme os dados</h2>${steps(2)}<div class="spot p-5 max-w-xl">${psiHead(w.p)}<dl class="grid grid-cols-2 gap-3 my-4 text-sm">${[['Data',fmt(w.s.d)],['Horário',w.s.h],['Modalidade',w.mod=='online'?'💻 Online':'🏢 Presencial'],['Valor','R$ '+(+w.p.valor)]].map(x=>`<div class="bg-slate-50 rounded-xl p-3"><dt class="text-xs text-slate-500">${x[0]}</dt><dd class="font-bold">${x[1]}</dd></div>`).join('')}</dl>
+ <div class="flex gap-2"><button onclick="S.wiz.step=1;render()" class="btn bo">Voltar</button><button onclick="confirmar()" class="btn be flex-1"><i class="fa-solid fa-calendar-check mr-1"></i>Confirmar agendamento</button></div></div>`}
+function pick(id){S.wiz={...S.wiz,p:S.psis.find(p=>p.id==id),psi:id,slot:null,step:1};render()}
+function choose(id,d,h){S.wiz.slot=id;S.wiz.s={d,h};S.wiz.step=2;render()}
+async function confirmar(){try{await api('/consultas',{method:'POST',body:{horario_id:S.wiz.slot,modalidade:S.wiz.mod}});toast('Consulta agendada! 🎉');S.wiz={psi:null,p:null,mod:'online',slot:null,s:null,step:0};go('minhas')}catch(e){toast(e.message,'bg-rose-600');S.wiz.step=1;render()}}
+async function vMinhas(){const l=(await api('/consultas')).filter(a=>a.status!='cancelada');
+ return `<h2 class="serif text-2xl mb-4">Minhas consultas</h2>`+(l.map(a=>cardC(a,a.psicologo,a.status=='agendada'||a.status=='confirmada'?`${a.modalidade=='online'?`<a class="btn be !py-1.5" target="_blank" rel="noopener" href="https://meet.jit.si/MenteAgenda-${a.sala}"><i class="fa-solid fa-video mr-1"></i>Entrar na sala</a>`:''}${a.status=='agendada'?`<button onclick="remarcar(${a.id},${a.psicologo_id})" class="btn bo !py-1.5">Remarcar</button><button onclick="if(confirm('Cancelar esta consulta?'))acao(${a.id},'cancelar')" class="btn br !py-1.5">Cancelar</button>`:''}`:'')).join('')||'<p class="text-sm text-slate-500 spot p-4">Você ainda não tem consultas. Vá em <b>Agendar</b>.</p>')}
+async function remarcar(id,psi){const hs=await api('/horarios?psicologo='+psi);modal(`<h3 class="font-bold text-lg">Remarcar consulta</h3>${days(hs,`novoHorario.bind(null,${id})`)}<button onclick="fecharModal()" class="btn bo mt-4">Fechar</button>`)}
+const novoHorario=(id,hid)=>acao(id,'remarcar',{horario_id:hid});
+
+/* ================= PSICÓLOGO ================= */
+async function vAgenda(){const l=(await api('/consultas')).filter(a=>a.status!='cancelada').reverse();
+ return `<h2 class="serif text-2xl mb-4">Minha agenda</h2>`+(l.map(a=>cardC(a,a.paciente,`<button onclick="prontuario(${a.id},'${esc(a.paciente)}')" class="btn bo !py-1.5"><i class="fa-solid fa-notes-medical mr-1"></i>Prontuário</button>`)).join('')||'<p class="text-sm text-slate-500">Sem consultas.</p>')}
+async function prontuario(id,nome){try{const p=await api('/prontuarios/'+id);modal(`<h3 class="font-bold text-lg">Prontuário</h3><p class="text-xs text-slate-500 mb-3">${nome} · visível apenas para você</p><textarea id="pt" rows="8" class="inp" placeholder="Evolução, queixa principal, condutas...">${esc(p.texto)}</textarea><div class="flex gap-2 mt-3 justify-end"><button onclick="fecharModal()" class="btn bo">Fechar</button><button onclick="salvarPront(${id})" class="btn be">Salvar evolução</button></div>`)}catch(e){toast(e.message,'bg-rose-600')}}
+async function salvarPront(id){try{await api('/prontuarios/'+id,{method:'PUT',body:{texto:$('#pt').value}});fecharModal();toast('Prontuário salvo')}catch(e){toast(e.message,'bg-rose-600')}}
+async function vHorarios(){const hs=await api('/horarios'),d=new Date(Date.now()+864e5).toISOString().slice(0,10);
+ return `<h2 class="serif text-2xl mb-4">Meus horários</h2><div class="grid lg:grid-cols-3 gap-6"><div class="spot p-5"><h3 class="font-bold mb-3">Publicar horário</h3><div class="space-y-2"><input type="date" id="pd" class="inp" value="${d}"><input type="time" id="ph" class="inp" value="09:00"><button onclick="publicar()" class="btn bp w-full">Publicar</button></div></div>
+ <div class="lg:col-span-2 spot p-5"><h3 class="font-bold mb-1">Próximos horários</h3><p class="text-xs text-slate-500 mb-2">Clique para bloquear ou liberar. Azul = já reservado.</p>${[...new Set(hs.map(h=>h.data))].map(x=>`<p class="text-xs font-bold text-slate-500 mt-3 mb-1.5">${fmt(x)}</p><div class="flex flex-wrap gap-2">${hs.filter(h=>h.data==x).map(h=>`<button ${h.status=='reservado'?'disabled':''} onclick="toggleH(${h.id})" class="chip ${h.status=='livre'?'!border-emerald-400':h.status=='bloqueado'?'!bg-slate-200 line-through !text-slate-500':'!bg-blue-50 !border-blue-300 !text-blue-700'}">${h.hora}</button>`).join('')}</div>`).join('')||'<p class="text-sm text-slate-500">Nenhum horário publicado.</p>'}</div></div>`}
+async function publicar(){try{await api('/horarios',{method:'POST',body:{data:$('#pd').value,hora:$('#ph').value}});toast('Horário publicado');render()}catch(e){toast(e.message,'bg-rose-600')}}
+async function toggleH(id){try{await api('/horarios/'+id,{method:'PATCH'});render()}catch(e){toast(e.message,'bg-rose-600')}}
+
+/* ================= RECEPÇÃO ================= */
+async function vConsultas(){const[l,n]=await Promise.all([api('/consultas'),api('/notificacoes')]);
+ return `<h2 class="serif text-2xl mb-4">Consultas da clínica</h2><div class="grid lg:grid-cols-3 gap-6"><div class="lg:col-span-2">${l.map(a=>cardC(a,a.paciente,a.status=='agendada'?`<button onclick="acao(${a.id},'confirmar')" class="btn be !py-1.5"><i class="fa-solid fa-check"></i> Presença</button><button onclick="acao(${a.id},'faltar')" class="btn br !py-1.5">Falta</button>`:'')).join('')||'<p class="text-sm text-slate-500">Sem consultas.</p>'}</div>
+ <div class="spot p-5 h-fit"><h3 class="font-bold mb-3">Notificações</h3>${n.map(x=>`<div class="text-xs py-2 border-b last:border-0"><b>${esc(x.canal)}</b> · ${esc(x.paciente)}<p class="text-slate-500">${esc(x.mensagem)} · ${x.quando}</p></div>`).join('')||'<p class="text-xs text-slate-500">Nenhum envio ainda.</p>'}</div></div>`}
+async function vEncaixe(){const e=S.enc,[pacs,ps]=await Promise.all([api('/pacientes'),api('/psicologos')]),hs=e.psi?await api('/horarios?psicologo='+e.psi):[];
+ return `<h2 class="serif text-2xl mb-4">Encaixe rápido</h2><div class="spot p-5 max-w-2xl"><div class="grid sm:grid-cols-2 gap-3"><select class="inp" onchange="S.enc.pac=this.value"><option value="">Paciente…</option>${pacs.map(p=>`<option value="${p.id}" ${e.pac==p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}</select>
+ <select class="inp" onchange="S.enc.psi=this.value;S.enc.slot=null;render()"><option value="">Profissional…</option>${ps.map(p=>`<option value="${p.id}" ${e.psi==p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></div>
+ <div class="flex gap-2 mt-3">${[['presencial','🏢 Presencial'],['online','💻 Online']].map(m=>`<button onclick="S.enc.mod='${m[0]}';render()" class="chip ${e.mod==m[0]?'on':''}">${m[1]}</button>`).join('')}</div>${e.psi?days(hs,'chooseEnc',e.slot):''}
+ <button onclick="encaixar()" class="btn be mt-5">Encaixar consulta</button></div>`}
+function chooseEnc(id){S.enc.slot=id;render()}
+async function encaixar(){const e=S.enc;if(!e.pac||!e.slot)return toast('Selecione paciente e horário','bg-rose-600');try{await api('/consultas',{method:'POST',body:{horario_id:e.slot,modalidade:e.mod,paciente_id:e.pac}});toast('Encaixe realizado');S.enc={pac:'',psi:'',mod:'presencial',slot:null};go('consultas')}catch(x){toast(x.message,'bg-rose-600');render()}}
+async function vRelatorio(){const f=S.fil,[r,ps]=await Promise.all([api(`/relatorio?psicologo=${f.psi}&data=${f.data}`),api('/psicologos')]),tx=r.total?(r.faltas/r.total*100).toFixed(1):'0.0';
+ const k=(n,v,c,i)=>`<div class="spot p-4"><i class="fa-solid ${i} ${c}"></i><p class="text-3xl font-extrabold mt-1">${v}</p><p class="text-xs text-slate-500">${n}</p></div>`;
+ return `<h2 class="serif text-2xl mb-4">Absenteísmo</h2><div class="flex flex-wrap gap-2 mb-4"><input type="date" class="inp !w-auto" value="${f.data}" onchange="S.fil.data=this.value;render()"><select class="inp !w-auto" onchange="S.fil.psi=this.value;render()"><option value="">Todos os profissionais</option>${ps.map(p=>`<option value="${p.id}" ${f.psi==p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}</select><button onclick="S.fil={data:'',psi:''};render()" class="btn bo">Limpar</button></div>
+ <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">${k('Total de consultas',r.total,'text-blue-600','fa-calendar')}${k('Confirmadas',r.confirmadas,'text-emerald-600','fa-circle-check')}${k('Faltas',r.faltas,'text-rose-600','fa-user-xmark')}${k('Taxa de absenteísmo',tx+'%','text-amber-600','fa-percent')}</div>
+ <div class="spot p-5 mt-4"><div class="h-3 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-rose-500" style="width:${tx}%"></div></div><p class="text-xs text-slate-500 mt-2">Faltas ÷ total de consultas (exceto canceladas).</p></div>`}
+
+const VIEWS={agendar:vAgendar,minhas:vMinhas,agenda:vAgenda,horarios:vHorarios,consultas:vConsultas,encaixe:vEncaixe,relatorio:vRelatorio};
+render();
+</script></body></html>
