@@ -1,0 +1,9 @@
+{
+  "name": "menteagenda-mvp",
+  "version": "1.0.0",
+  "description": "MVP de agendamento online para clínicas de psicologia",
+  "main": "server.js",
+  "engines": { "node": ">=18" },
+  "scripts": { "start": "node server.js", "db:init": "node db/init.js" },
+  "dependencies": { "dotenv": "^16.4.5", "express": "^5.1.0", "pg": "^8.13.0" }
+}
