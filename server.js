@@ -10,7 +10,9 @@ const DEMO = process.env.DEMO_LOGIN !== 'off';
 const CODIGO = process.env.CODIGO_CLINICA || 'menteagenda-equipe'; // exigido no cadastro de psicólogo e recepção
 
 const app = express();
-app.use(express.json());
+const json = express.json({ limit: '3mb' });   // usado só na importação de agenda (planilha em base64)
+const jsonPadrao = express.json();
+app.use((req, res, next) => req.path.startsWith('/api/psi/agenda/importar') ? next() : jsonPadrao(req, res, next));
 app.use(express.static(path.join(__dirname, 'public')));
 
 async function tx(fn) {
@@ -108,12 +110,17 @@ app.post('/api/consultas', auth('paciente', 'recepcionista'), async (req, res) =
   res.status(201).json(r);
 });
 
-app.patch('/api/consultas/:id', auth('paciente', 'recepcionista'), async (req, res) => {
+app.patch('/api/consultas/:id', auth('paciente', 'recepcionista', 'psicologo'), async (req, res) => {
   const { acao, horario_id } = req.body, id = +req.params.id, u = req.u;
   await tx(async c => {
     const a = (await c.query('select * from consultas where id=$1 for update', [id])).rows[0];
     if (!a) throw err(404, 'Consulta não encontrada.');
     if (u.papel === 'paciente' && (a.paciente_id !== u.id || !['cancelar', 'remarcar'].includes(acao))) throw err(403, 'Sem permissão.');
+    if (u.papel === 'psicologo') {   // só presença/falta, só das próprias consultas, e só depois do horário
+      if (a.psicologo_id !== u.id || !['confirmar', 'faltar'].includes(acao)) throw err(403, 'Sem permissão.');
+      const ok = (await c.query("select 1 from horarios where id=$1 and (data + hora) <= (now() at time zone 'America/Fortaleza')", [a.horario_id])).rows[0];
+      if (!ok) throw err(409, 'Só é possível registrar presença ou falta depois do horário da consulta.');
+    }
     if (a.status === 'cancelada') throw err(409, 'Consulta já cancelada.');
     const liberar = () => c.query("update horarios set status='livre' where id=$1", [a.horario_id]);
     if (acao === 'cancelar') { await liberar(); await c.query("update consultas set status='cancelada' where id=$1", [id]); }
@@ -153,6 +160,8 @@ app.get('/api/relatorio', auth('recepcionista'), async (req, res) => {
     [req.query.psicologo || null, req.query.data || null]);
   res.json(r);
 });
+
+require('./routes/psicologo')({ app, q, tx, err, auth, json });   // faltas, dashboard e importação de agenda
 
 app.use((e, req, res, next) => {
   if (e.code === '23505') e = err(409, 'Registro já existe (e-mail ou horário duplicado).');

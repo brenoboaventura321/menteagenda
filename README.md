@@ -6,7 +6,7 @@ Agendamento online para clínicas de psicologia. Node.js + Express + PostgreSQL 
 | Perfil | O que acessa |
 |---|---|
 | Paciente | Agendar (profissional → horário → confirmar), minhas consultas, remarcar, cancelar, sala online |
-| Psicólogo(a) | Agenda própria, publicar/bloquear horários, prontuário (só das suas consultas) |
+| Psicólogo(a) | Agenda própria, publicar/bloquear horários, **importar agenda (texto ou planilha)**, registrar presença/falta, **relatório de faltas por paciente**, **dashboard de abstenções**, prontuário (só das suas consultas) |
 | Recepção | Todas as consultas, encaixe, presença/falta, notificações, taxa de absenteísmo |
 
 As permissões são validadas **no servidor** (`auth(...)` em `server.js`), não só escondendo botões.
@@ -24,6 +24,11 @@ As permissões são validadas **no servidor** (`auth(...)` em `server.js`), não
 3. `npm install`
 4. `npm run db:init` (cria tabelas + contas de teste; **apaga** dados existentes — rode de novo ao atualizar o projeto)
 5. `npm start` → http://localhost:3000
+
+## Atualizando um banco que já está em uso
+`npm run db:init` apaga os dados. Para receber só as novidades (relatório de faltas e importação de agenda) **sem apagar nada**:
+`psql "$DATABASE_URL" -f db/migrations/001_relatorio_faltas_agenda.sql` (pode rodar mais de uma vez) e depois `npm install` (nova dependência: `read-excel-file`).
+Detalhes em [`docs/MODELAGEM_FALTAS_AGENDA.md`](docs/MODELAGEM_FALTAS_AGENDA.md).
 
 ## Deploy no Render
 Web Service → Build: `npm install` · Start: `npm start` · Variáveis: `DATABASE_URL`, `SALA_SECRET`, `CODIGO_CLINICA`, `DEMO_LOGIN=on`.
